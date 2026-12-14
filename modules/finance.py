@@ -35,8 +35,11 @@ def guard(request, *, office=False, csrf=None):
         return HTMLResponse('Access Denied', 403)
 
 
-def result(title, content):
-    return HTMLResponse(page(title, CSS + NAV + content), headers={'Cache-Control':'no-store'})
+def result(title, content,request=None):
+    nav=NAV
+    if request is not None and request.session.get('role') not in OFFICE:
+        nav='<p><a href="/collections/receipts">My payment receipts</a> · <a href="/returns">My returns</a> · <a href="/company-policy">Company Policy</a></p>'
+    return HTMLResponse(page(title, CSS + '<section class="finance-workspace">' + nav + content + '</section>'), headers={'Cache-Control':'no-store'})
 
 
 def error(exc, status=400):
@@ -57,7 +60,7 @@ def invoice_allowed(db, request, invoice):
     if request.session.get('role') != 'SALES':
         return False
     client = db.get(Client, invoice.client_id)
-    if client.assigned_sales_id == request.session['user_id']:
+    if client.assigned_sales_id == request.session['user_id'] or client.created_by == request.session['user_id']:
         return True
     if invoice.order_id:
         order = db.get(SalesOrder, invoice.order_id)
@@ -71,8 +74,8 @@ def issue_controls(request, form, data):
     request.session['bill_review'] = {'token':token, 'digest':digest_bill(data)}
     fields = ''.join(f'<input type="hidden" name="{E(str(k),quote=True)}" value="{E(str(v),quote=True)}">' for k,v in form.multi_items() if k not in {'output','issue_token','exception_reason','tax_reviewed','confirm_issue'})
     exception = '<label>Management exception reason (only if credit/discount terms require approval)<textarea name="exception_reason" maxlength="2000"></textarea></label>' if request.session.get('role') in MANAGERS else ''
-    tax = '<label><input type="checkbox" name="tax_reviewed" value="yes" required> I reviewed supplier/customer details, HSN and GST rates for these products.</label>' if data['kind']=='GST' else ''
-    return f'''<section class="card"><h2>Issue this invoice</h2><p>Issuing assigns the invoice number, records the business balance and deducts actual batch stock. Use Collections to record and verify a payment before treating it as paid.</p><form method="post" action="/billing/issue">{fields}<input type="hidden" name="issue_token" value="{token}">{exception}{tax}<label><input type="checkbox" name="confirm_issue" value="yes" required> I have checked this bill and want to issue it.</label><button>Issue Invoice</button></form></section>'''
+    tax = '<label class="finance-check"><input type="checkbox" name="tax_reviewed" value="yes" required> I reviewed supplier/customer details, HSN and GST rates for these products.</label>' if data['kind']=='GST' else ''
+    return f'''<section class="card"><h2>Issue this invoice</h2><p>Issuing assigns the invoice number, records the business balance and deducts actual batch stock. Use Collections to record and verify a payment before treating it as paid.</p><form method="post" action="/billing/issue">{fields}<input type="hidden" name="issue_token" value="{token}">{exception}{tax}<label class="finance-check"><input type="checkbox" name="confirm_issue" value="yes" required> I have checked this bill and want to issue it.</label><button>Issue Invoice</button></form></section>'''
 
 
 @router.post('/billing/issue')
@@ -160,7 +163,7 @@ def invoice_detail(identity: int,request: Request):
         batches = table(['Product','Batch','Quantity'],[[E(PRODUCTS.get(s,(s,0))[0]),E(b),n] for s,b,n in data['batches']])
         allocations = table(['Source','Allocated amount'],[[E(a.kind.replace('_',' ').title()),money(a.amount)] for a in db.query(PaymentAllocation).filter_by(invoice_id=identity).order_by(PaymentAllocation.id).all()])
         notes = '<p>Issued records are preserved. Corrections use an approved return/credit note.</p>'
-    return result('Invoice '+invoice.number, f'<p><a class="primary" href="/billing/invoices/{identity}/pdf">Download Invoice PDF</a> · <a href="/returns/new?invoice_id={identity}">Request return</a> · <a href="/ledger/{invoice.client_id}">Business ledger</a></p>'+html+'<h2>Batch traceability</h2>'+batches+'<h2>Payment allocations</h2>'+allocations+notes)
+    return result('Invoice '+invoice.number, f'<p><a class="primary" href="/billing/invoices/{identity}/pdf">Download Invoice PDF</a> · <a href="/returns/new?invoice_id={identity}">Request return</a> · <a href="/ledger/{invoice.client_id}">Business ledger</a></p>'+html+'<h2>Batch traceability</h2>'+batches+'<h2>Payment allocations</h2>'+allocations+notes,request=request)
 
 
 @router.get('/billing/invoices/{identity}/pdf')
@@ -281,10 +284,10 @@ def receipts(request: Request):
         for receipt,client in query.order_by(PaymentReceipt.id.desc()).limit(400).all():
             action=''
             if receipt.status=='PENDING' and request.session.get('role') in OFFICE:
-                action=f'''<form method="post" action="/collections/receipts/{receipt.id}/review">{hidden(request)}<label>Accounts decision<select name="decision"><option value="VERIFY">Verify received payment</option><option value="REJECT">Reject entry</option></select></label><label>Verification reason<input name="reason" minlength="5" maxlength="2000" required></label><label><input type="checkbox" name="confirmed" value="yes" required> Checked bank receipt / actual cash handover</label><button>Save verification</button></form>'''
+                action=f'''<form method="post" action="/collections/receipts/{receipt.id}/review">{hidden(request)}<label>Accounts decision<select name="decision"><option value="VERIFY">Verify received payment</option><option value="REJECT">Reject entry</option></select></label><label>Verification reason<input name="reason" minlength="5" maxlength="2000" required></label><label class="finance-check"><input type="checkbox" name="confirmed" value="yes" required> Checked bank receipt / actual cash handover</label><button>Save verification</button></form>'''
             label=(f'<a href="/collections/receipts/{receipt.id}/pdf">{E(receipt.number)}</a>' if receipt.number else f'Pending #{receipt.id}')
             rows.append([label,E(client.business_name),E(COMPANIES[receipt.company]['name']),receipt.paid_on,money(receipt.amount),E(receipt.mode),E(receipt.reference or '—'),E(receipt.status),money(receipt.unapplied),action])
-    return result('Payment receipts','<p><a class="primary" href="/collections/receipts/new">Record Payment</a></p><p>Entries remain pending until Office verifies actual receipt. Verified payments are allocated to the earlier opening balance, then oldest pending invoices for the same company. Excess stays as an advance.</p>'+table(['Receipt','Business','Company','Paid on','Amount','Mode','Reference','Status','Advance left','Review'],rows))
+    return result('Payment receipts','<p><a class="primary" href="/collections/receipts/new">Record Payment</a></p><p>Entries remain pending until Office verifies actual receipt. Verified payments are allocated to the earlier opening balance, then oldest pending invoices for the same company. Excess stays as an advance.</p>'+table(['Receipt','Business','Company','Paid on','Amount','Mode','Reference','Status','Advance left','Review'],rows),request=request)
 
 
 @router.get('/collections/receipts/new')
@@ -296,7 +299,7 @@ def receipt_form(request: Request,client_id: int=0):
         clients=[c for c in db.query(Client).order_by(Client.business_name).all() if client_allowed(db,request,c)]
         options='<option value="">Select registered business</option>'+''.join(f'<option value="{c.id}" {"selected" if c.id==client_id else ""}>{E(c.business_name)} · {E(c.phone or "")}</option>' for c in clients)
     form=f'''<form method="post" action="/collections/receipts">{hidden(request)}<input type="hidden" name="submission" value="{token_urlsafe(24)}">{salon_field(options,'/collections/receipts/new')}<label>Receiving company<select name="company">{companies()}</select></label><label>Amount received<input name="amount" type="number" min="0.01" step="0.01" required></label><label>Payment date<input name="paid_on" type="date" max="{business_today()}" value="{business_today()}" required></label><label>Payment mode<select name="mode"><option>UPI</option><option>Bank Transfer</option><option>Cash</option><option>Cheque</option></select></label><label>Bank / UPI / cheque reference (required except Cash)<input name="reference" maxlength="160"></label><label>Payment / handover notes<textarea name="notes" minlength="5" maxlength="2000" required></textarea></label><button>Record for Accounts Verification</button></form>'''
-    return result('Record Payment',form)
+    return result('Record Payment',form,request=request)
 
 
 @router.post('/collections/receipts')
@@ -422,12 +425,12 @@ def returns(request: Request):
                 issues=return_issues(record,invoice)
                 action=('<p>'+E('; '.join(issues))+'</p>' if issues else '')+f'''<form method="post" action="/returns/{record.id}/review">{hidden(request)}<label>Decision<select name="decision"><option value="APPROVE">Approve return and credit after physical receipt</option><option value="REJECT">Reject return</option></select></label><label>Management reason / any policy exception<textarea name="reason" minlength="10" maxlength="2000" required></textarea></label><button>Save Management Decision</button></form>'''
             if record.status=='APPROVED' and request.session.get('role') in OFFICE:
-                action=f'''<form method="post" action="/returns/{record.id}/receive">{hidden(request)}<label>Inspection and physical receipt notes<textarea name="reason" minlength="10" maxlength="2000" required></textarea></label><label><input type="checkbox" name="restock" value="yes"> Sealed, inspected and resalable: restore saleable stock (otherwise quarantine)</label><label><input type="checkbox" name="confirmed" value="yes" required> These units were physically received and inspected.</label><button>Confirm Receipt &amp; Issue Approved Credit</button></form>'''
+                action=f'''<form method="post" action="/returns/{record.id}/receive">{hidden(request)}<label>Inspection and physical receipt notes<textarea name="reason" minlength="10" maxlength="2000" required></textarea></label><label class="finance-check"><input type="checkbox" name="restock" value="yes"> Sealed, inspected and resalable: restore saleable stock (otherwise quarantine)</label><label class="finance-check"><input type="checkbox" name="confirmed" value="yes" required> These units were physically received and inspected.</label><button>Confirm Receipt &amp; Issue Approved Credit</button></form>'''
             credit=db.query(CreditNote).filter_by(return_id=record.id).first()
             if credit:
                 action=f'<a href="/credit-notes/{credit.id}">{E(credit.number)}</a> · ₹{money(credit.amount)}'
             rows.append([record.id,f'<a href="/billing/invoices/{invoice.id}">{E(invoice.number)}</a>',E(PRODUCTS.get(allocation.sku,(allocation.sku,0))[0]),E(lot.batch or 'Not provided'),record.quantity,E(record.kind),E(record.reason),E(record.status),evidence,action])
-    return result('Returns & Credit Notes','<p>Open the original issued invoice to request a return. Batch number is optional; the original stock allocation is retained. Approval alone does not create stock or credit. Physical receipt and inspection are recorded separately.</p>'+table(['Return','Invoice','Product','Batch (optional)','Qty','Type','Reason','Status','Evidence','Action / credit'],rows))
+    return result('Returns & Credit Notes','<p>Open the original issued invoice to request a return. Batch number is optional; the original stock allocation is retained. Approval alone does not create stock or credit. Physical receipt and inspection are recorded separately.</p>'+table(['Return','Invoice','Product','Batch (optional)','Qty','Type','Reason','Status','Evidence','Action / credit'],rows),request=request)
 
 
 @router.get('/returns/new')
@@ -447,8 +450,8 @@ def return_form(request: Request,invoice_id: int):
             label=f'{PRODUCTS.get(allocation.sku,(allocation.sku,0))[0]} · Batch: {lot.batch or "not provided"} · Sold: {allocation.quantity} · Returned: {allocation.returned}'
             options+=f'<option value="{allocation.id}">{E(label)}</option>'
         number=invoice.number
-    form=f'''<p>Original invoice: <strong>{E(number)}</strong></p><form method="post" action="/returns">{hidden(request)}<input type="hidden" name="submission" value="{token_urlsafe(24)}"><input type="hidden" name="invoice_id" value="{invoice_id}"><label>Original product / stock entry<select name="allocation_id">{options}</select></label><label>Units to return<input type="number" name="quantity" min="1" max="10000" step="1" required></label><label>Return type<select name="kind"><option value="DAMAGE">Transit damage / leakage</option><option value="WRONG">Wrong delivery</option><option value="COMMERCIAL">Commercial return</option><option value="DEFECT">Manufacturing / safety concern</option></select></label><label><input type="checkbox" name="sealed" value="yes"> Original sealed packaging</label><label>Reason and details<textarea name="reason" minlength="10" maxlength="2000" required></textarea></label><p>Save the request, then attach product photos. Batch number is optional.</p><button>Request Management Review</button></form>'''
-    return result('Request Return',form)
+    form=f'''<p>Original invoice: <strong>{E(number)}</strong></p><form method="post" action="/returns">{hidden(request)}<input type="hidden" name="submission" value="{token_urlsafe(24)}"><input type="hidden" name="invoice_id" value="{invoice_id}"><label>Original product / stock entry<select name="allocation_id">{options}</select></label><label>Units to return<input type="number" name="quantity" min="1" max="10000" step="1" required></label><label>Return type<select name="kind"><option value="DAMAGE">Transit damage / leakage</option><option value="WRONG">Wrong delivery</option><option value="COMMERCIAL">Commercial return</option><option value="DEFECT">Manufacturing / safety concern</option></select></label><label class="finance-check"><input type="checkbox" name="sealed" value="yes"> Original sealed packaging</label><label>Reason and details<textarea name="reason" minlength="10" maxlength="2000" required></textarea></label><p>Save the request, then attach product photos. Batch number is optional.</p><button>Request Management Review</button></form>'''
+    return result('Request Return',form,request=request)
 
 
 @router.post('/returns')
@@ -593,7 +596,7 @@ def credit_detail(identity: int,request: Request):
         if not invoice_allowed(db,request,invoice) and db.get(ReturnRequest,credit.return_id).created_by!=request.session['user_id']:
             return error('Access Denied',403)
         content=preview_html(credit_data(credit))
-    return result('Credit Note',f'<p><a class="primary" href="/credit-notes/{identity}/pdf">Download Credit Note PDF</a></p>'+content)
+    return result('Credit Note',f'<p><a class="primary" href="/credit-notes/{identity}/pdf">Download Credit Note PDF</a></p>'+content,request=request)
 
 
 @router.get('/credit-notes/{identity}/pdf')
@@ -677,6 +680,8 @@ async def fulfil_order(identity: int,request: Request):
             invoice=db.query(SalesInvoice).filter_by(order_id=identity).first()
             if action=='CANCEL' and order.status=='PLACED' and not invoice:
                 order.status='CANCELLED'
+                activity=db.get(Activity,order.activity_id)
+                activity.status='CANCELLED';activity.completed_at=now()
             elif action=='DISPATCH' and order.status=='INVOICED' and invoice and not invoice.credited:
                 provider=str(form.get('provider','')).strip();tracking=str(form.get('tracking','')).strip();mode=str(form.get('mode',''))
                 if not 1<=len(provider)<=150 or not 1<=len(tracking)<=100 or mode not in {'Courier','Transport','Hand delivery'}:

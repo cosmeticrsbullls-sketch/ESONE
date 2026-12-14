@@ -171,4 +171,5 @@ CSS += """
 [data-unified-business]>small{display:block}
 """
 
-CSS += '.esone-sidebar .esone-links{overflow-y:auto;min-height:0;flex:1}.finance-nav{display:flex;flex-wrap:wrap;gap:10px}.policy-item summary{min-height:44px}'
+CSS += '.esone-sidebar .esone-links{overflow-y:auto;min-height:0;flex:1}.finance-nav{display:flex;flex-wrap:wrap;gap:10px}.policy-item summary{min-height:44px}.workflow form[method=post] label.finance-check{display:flex;align-items:flex-start;gap:9px}.workflow label.finance-check input[type=checkbox]{width:20px!important;min-width:20px;min-height:20px;height:20px;flex:0 0 20px;margin-top:3px!important}'
+CSS += '@media(max-width:700px){.finance-workspace form[method=post]{grid-template-columns:minmax(0,1fr)!important;gap:8px!important}.finance-workspace form,.finance-workspace input,.finance-workspace select,.finance-workspace textarea{min-width:0;max-width:100%}.finance-nav{line-height:2}}'

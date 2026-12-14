@@ -448,6 +448,12 @@ def receive_return(db, *, identity, restock, reason, actor, role):
     balance = open_balance(invoice)
     invoice.credited = Decimal(invoice.credited) + value
     change_balance(client,-value)
+    if invoice.order_id:
+        order = db.query(SalesOrder).filter_by(id=invoice.order_id).with_for_update().one()
+        order.status = 'RETURNED' if all(a.returned == a.quantity for a in allocations) else 'PARTIALLY_RETURNED'
+        if order.status == 'RETURNED':
+            activity = db.get(Activity,order.activity_id)
+            activity.status, activity.completed_at = 'COMPLETED', now()
     credit = CreditNote(number=next_number(db, invoice.company, 'CREDIT', business_today()),
         invoice_id=invoice.id, return_id=record.id, amount=value, unapplied=max(Decimal(0), value-balance),
         snapshot=dump({'invoice_number':invoice.number, 'invoice_date':invoice.bill_date,

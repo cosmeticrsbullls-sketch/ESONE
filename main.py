@@ -1227,7 +1227,9 @@ def health():
 
 @app.get("/health/release", include_in_schema=False)
 def release_health():
-    return {"service":"ESONE","release":"2026.12.14.1","batch_number_required":False}
+    return {"service":"ESONE","release":"2026.12.14.1","batch_number_required":False,
+            "persistent_session_key":bool(os.getenv('SESSION_SECRET')),
+            "activity_otp_required":activity_otp_required()}
 
 
 from modules.operations import router as operations_router

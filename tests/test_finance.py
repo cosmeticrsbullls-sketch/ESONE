@@ -1,6 +1,7 @@
 import os
 os.environ['DATABASE_URL']='sqlite:///:memory:'
 import re
+import json
 import unittest
 from datetime import timedelta
 from decimal import Decimal
@@ -10,7 +11,7 @@ from pypdf import PdfReader
 from tests.test_operations import OperationsTests
 from tests.test_billing import BillingRouteTests
 from database.db import SessionLocal
-from database.models import Client
+from database.models import Client, User, SalesOrder, Delivery
 from modules.finance_models import (ClientAccount,SalesInvoice,StockLot,StockMovement,PaymentReceipt,
     PaymentAllocation,ReturnRequest,CreditNote,FinanceCounter)
 from modules.finance_service import stock_entry,open_balance
@@ -216,7 +217,9 @@ class FinanceTests(unittest.TestCase):
         identity,_=self.issued()
         response=self.client.get(f'/billing/invoices/{identity}/pdf')
         self.assertEqual(response.status_code,200)
-        text=''.join(p.extract_text() for p in PdfReader(BytesIO(response.content)).pages)
+        pages=PdfReader(BytesIO(response.content)).pages
+        self.assertEqual(len(pages),1)
+        text=''.join(p.extract_text() for p in pages)
         self.assertIn('TAX INVOICE',text);self.assertNotIn('NOT ISSUED',text)
         self.assertIn('Authorised signatory',text)
         request=self.return_request(identity);self.approve(request);self.assertEqual(self.receive(request).status_code,303)
@@ -240,6 +243,76 @@ class FinanceTests(unittest.TestCase):
         for url in ['/billing/invoices','/billing/invoices/export.xlsx','/ledger/1','/ledger/1/export.xlsx','/inventory','/inventory/export.xlsx','/collections/receipts','/returns']:
             response=self.client.get(url);self.assertEqual(response.status_code,200,url)
         with SessionLocal() as db:self.assertEqual(before,(db.query(SalesInvoice).count(),db.query(StockMovement).count(),db.get(Client,1).outstanding_amount))
+
+    def test_partial_return_tax_and_rounding_sum_to_the_original_invoice(self):
+        identity,_=self.issued(**{'qty_ES-01':'3'})
+        for n in range(3):
+            request=self.return_request(identity,token='partial-rounded-return-'+str(n))
+            self.approve(request);self.assertEqual(self.receive(request).status_code,303)
+        with SessionLocal() as db:
+            invoice=db.get(SalesInvoice,identity)
+            notes=db.query(CreditNote).all()
+            self.assertEqual(sum(c.amount for c in notes),invoice.total)
+            original=json.loads(invoice.snapshot)['totals']
+            for key in ['taxable','cgst','sgst','igst']:
+                self.assertEqual(sum(Decimal(json.loads(c.snapshot)[key]) for c in notes),Decimal(original[key]))
+            self.assertEqual(db.query(StockLot).one().quantity,20)
+            self.assertEqual(db.get(Client,1).outstanding_amount,0)
+
+    def test_special_discount_needs_an_explicit_management_exception(self):
+        payload=self.prepare(**{'discount_ES-01':'65'})
+        response=self.client.post('/billing/issue',data=payload)
+        self.assertEqual(response.status_code,400)
+        self.assertIn('Special discount',response.text)
+        payload['exception_reason']='Approved introductory discount for this synthetic case'
+        self.assertEqual(self.client.post('/billing/issue',data=payload,follow_redirects=False).status_code,303)
+        with SessionLocal() as db:self.assertIn('introductory',db.query(SalesInvoice).one().exception_reason)
+
+    def test_office_cannot_grant_credit_terms_or_override_policy(self):
+        with SessionLocal.begin() as db:db.get(User,1).role='OFFICE'
+        r=self.client.post('/ledger/1/terms',data=dict(csrf=self.csrf,credit_limit='10000',credit_days='30',opening_company='',reason='Office cannot approve this'))
+        self.assertEqual(r.status_code,403)
+        payload=self.prepare(**{'discount_ES-01':'65'});payload['exception_reason']='Office is not authorised to grant this'
+        self.assertEqual(self.client.post('/billing/issue',data=payload).status_code,400)
+        self.assertEqual(self.client.post('/returns/1/review',data=dict(csrf=self.csrf,decision='APPROVE',reason='Office cannot approve this')).status_code,403)
+
+    def test_opening_credit_is_carried_forward_without_inventing_a_receipt(self):
+        with SessionLocal.begin() as db:
+            account=db.get(ClientAccount,1);account.opening_balance=-500;account.opening_credit_remaining=500;account.opening_company='GST'
+            db.get(Client,1).outstanding_amount=-500
+        identity,_=self.issued()
+        with SessionLocal() as db:
+            self.assertEqual(open_balance(db.get(SalesInvoice,identity)),1499)
+            self.assertEqual(db.get(Client,1).outstanding_amount,1499)
+            self.assertEqual(db.query(PaymentReceipt).count(),0)
+            self.assertEqual(db.query(PaymentAllocation).one().kind,'OPENING_CREDIT')
+
+    def test_receipt_pdf_only_after_verification_and_reference_is_mode_independent(self):
+        identity=self.receipt(verify=False)
+        self.assertEqual(self.client.get(f'/collections/receipts/{identity}/pdf').status_code,409)
+        r=self.client.post('/collections/receipts',data=dict(csrf=self.csrf,client_id='1',company='GST',amount='500',mode='Bank Transfer',reference='qa-utr-1 ',paid_on=str(business_today()),notes='Same bank reference another mode',submission='receipt-mode-duplicate-token'))
+        self.assertEqual(r.status_code,400)
+        r=self.client.post(f'/collections/receipts/{identity}/review',data=dict(csrf=self.csrf,decision='VERIFY',reason='Bank statement verified',confirmed='yes'),follow_redirects=False)
+        self.assertEqual(r.status_code,303)
+        r=self.client.get(f'/collections/receipts/{identity}/pdf')
+        self.assertEqual(r.status_code,200)
+        text=''.join(p.extract_text() for p in PdfReader(BytesIO(r.content)).pages)
+        self.assertIn('Payment Receipt',text)
+
+    def test_order_invoice_dispatch_delivery_does_not_double_deduct_stock(self):
+        r=self.client.post('/orders',data={'csrf':self.csrf,'submission':'complete-order-qa-token','client_id':'1','qty_ES-01':'2','discount_ES-01':'50'},follow_redirects=False)
+        self.assertEqual(r.status_code,303,r.text[:700])
+        oid=int(r.headers['location'].rsplit('/',1)[1])
+        self.issued(order_id=str(oid))
+        payload=dict(csrf=self.csrf,action='DISPATCH',mode='Courier',provider='Synthetic QA courier',tracking='QA-TRACK',notes='Actual synthetic dispatch recorded')
+        self.assertEqual(self.client.post(f'/orders/{oid}/fulfilment',data=payload,follow_redirects=False).status_code,303)
+        self.assertEqual(self.client.post(f'/orders/{oid}/fulfilment',data=payload).status_code,400)
+        payload=dict(csrf=self.csrf,action='DELIVER',receiver='Synthetic receiver',notes='Actual synthetic handover confirmed')
+        self.assertEqual(self.client.post(f'/orders/{oid}/fulfilment',data=payload,follow_redirects=False).status_code,303)
+        with SessionLocal() as db:
+            self.assertEqual(db.get(SalesOrder,oid).status,'DELIVERED')
+            self.assertEqual(db.query(Delivery).one().received_by,'Synthetic receiver')
+            self.assertEqual(db.query(StockLot).one().quantity,18)
 
 
 del OperationsTests,BillingRouteTests

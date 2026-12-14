@@ -21,6 +21,7 @@ COMPANIES={
 # Starting values from the supplied sample, editable for office review.
 SAMPLE_GST={sku:('5' if sku in {'ES-08','ES-10','ES-12'} else '18') for sku,_,_ in CATALOG}
 STATE_CODES={'01','02','03','04','05','06','07','08','09','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','26','27','29','30','31','32','33','34','35','36','37','38'}
+STATE_NAMES={'01': 'Jammu and Kashmir', '02': 'Himachal Pradesh', '03': 'Punjab', '04': 'Chandigarh', '05': 'Uttarakhand', '06': 'Haryana', '07': 'Delhi', '08': 'Rajasthan', '09': 'Uttar Pradesh', '10': 'Bihar', '11': 'Sikkim', '12': 'Arunachal Pradesh', '13': 'Nagaland', '14': 'Manipur', '15': 'Mizoram', '16': 'Tripura', '17': 'Meghalaya', '18': 'Assam', '19': 'West Bengal', '20': 'Jharkhand', '21': 'Odisha', '22': 'Chhattisgarh', '23': 'Madhya Pradesh', '24': 'Gujarat', '26': 'Dadra and Nagar Haveli and Daman and Diu', '27': 'Maharashtra', '29': 'Karnataka', '30': 'Goa', '31': 'Lakshadweep', '32': 'Kerala', '33': 'Tamil Nadu', '34': 'Puducherry', '35': 'Andaman and Nicobar Islands', '36': 'Telangana', '37': 'Andhra Pradesh', '38': 'Ladakh'}
 CSS='''<style>.billing-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin:24px 0}.billing-options a{display:grid;gap:10px;min-height:140px;padding:24px;border:1px solid #d6b56c;border-radius:14px;background:#fff8e8;text-decoration:none}.billing-options strong{font-size:24px}.billing-preview{border:1px solid #d9dfe6;padding:24px;border-radius:12px}.billing-draft{color:#986a16;font-weight:700}.billing-lines input{min-width:90px;width:100%}.billing-summary{margin:20px 0 20px auto;max-width:400px}.billing-summary p{display:flex;justify-content:space-between;gap:20px}.billing-parties{display:grid;grid-template-columns:1fr 1fr;gap:20px}@media(max-width:600px){.billing-options,.billing-parties{grid-template-columns:1fr}.billing-preview{padding:12px}}@media print{.esone-sidebar,.esone-topbar,.billing-actions{display:none!important}.esone-app{padding:0!important}.esone-app main{margin:0!important}}</style>'''
 
 def money(value):return f'{value:,.2f}'
@@ -33,7 +34,9 @@ def amount_words(value):
         if n<100:return tens[n//10]+(' '+words(n%10) if n%10 else '')
         for unit,label in [(10000000,'Crore'),(100000,'Lakh'),(1000,'Thousand'),(100,'Hundred')]:
             if n>=unit:return words(n//unit)+' '+label+(' '+words(n%unit) if n%unit else '')
-    return words(int(value))+' Rupees Only'
+    rounded=Decimal(value).quantize(PENNY,rounding=ROUND_HALF_UP)
+    paise=int((rounded-int(rounded))*100)
+    return words(int(rounded))+' Rupees'+(' And '+words(paise)+' Paise' if paise else '')+' Only'
 
 def decimal(value,maximum='9999999999.99'):
     try:
@@ -104,6 +107,9 @@ def new_bill(request:Request,kind:str='',order_id:int=0,client_id:int=0):
         clients=db.query(Client).order_by(Client.business_name).all();client=db.get(Client,client_id) if client_id else None
         options='<option value="">Select registered customer</option>'+''.join(f'<option value="{c.id}" data-name="{escape(c.business_name,quote=True)}" data-address="{escape(c.address or "",quote=True)}" data-phone="{escape(c.phone or "",quote=True)}" {"selected" if c.id==client_id else ""}>{escape(c.business_name)} · {escape(c.phone or c.area or "")}</option>' for c in clients)
         if client_id and not client:return HTMLResponse('Customer not found.',404)
+        from modules.finance_models import ClientAccount
+        account=db.get(ClientAccount,client_id) if client_id else None
+        credit_days=account.credit_days if account else 30
         items={row.sku:row for row in lines};catalog={sku:(name,Decimal(mrp)) for sku,name,mrp in CATALOG}
         for row in lines:catalog[row.sku]=(row.name,row.mrp)
         rows=''
@@ -114,7 +120,10 @@ def new_bill(request:Request,kind:str='',order_id:int=0,client_id:int=0):
         name=client.business_name if client else '';address=(order.delivery_address if order else '') or (client.address if client else '') or '';phone=client.phone if client else ''
         source=f'<p>Source order: {escape(order.order_number or str(order.id))}</p>' if order else '<p>Direct sales bill preview</p>'
     tax_fields='<label>Customer GSTIN (leave blank for unregistered customer)<input name="customer_gstin" maxlength="15"></label><label>Place of supply — state code<input name="state_code" pattern="[0-9]{2}" maxlength="2" placeholder="24 Gujarat / 23 Madhya Pradesh" required></label>' if kind=='GST' else ''
-    form=f'''{CSS}<p><a href="/billing/source?kind={kind}">← Choose order / new bill</a></p><h2>{COMPANIES[kind]['name']}</h2>{source}<p class="billing-draft">Draft preview only · no invoice number assigned · no ledger entry</p><form method="post" action="/billing/preview">{hidden(request)}<input type="hidden" name="kind" value="{kind}"><input type="hidden" name="order_id" value="{order_id}"><div data-unified-business><label>Business<input type="search" placeholder="Search business / mobile" autocomplete="off"><select name="client_id" required>{options}</select></label></div><label>Billing name<input name="customer_name" maxlength="200" value="{escape(name,quote=True)}" required></label><label>Billing address<textarea name="customer_address" maxlength="1000" required>{escape(address)}</textarea></label><label>Contact number<input name="customer_phone" maxlength="20" value="{escape(phone or '',quote=True)}"></label>{tax_fields}<label>Bill date<input type="date" name="bill_date" value="{business_today()}" required></label><label>Due date<input type="date" name="due_date" value="{business_today()+timedelta(days=30)}" required></label><label>Transport name<input name="transport" maxlength="150"></label><label>Vehicle number<input name="vehicle" maxlength="30"></label><label>Delivery location<input name="delivery_location" maxlength="300"></label><label>Payment mode<select name="payment_mode"><option>Credit</option><option>Cash</option><option>Bank Transfer</option><option>UPI</option></select></label><div class="full table"><table class="billing-lines"><tr><th>Product</th><th>MRP</th><th>Qty</th><th>Unit price {'including GST' if kind=='GST' else ''}</th><th>Discount %</th>{'<th>HSN</th><th>GST %</th>' if kind=='GST' else ''}</tr>{rows}</table></div><p class="full">{'GST is extracted from the discounted selling price, not added again. HSN and GST rates start from your sample; review each product.' if kind=='GST' else 'No GST is charged on this draft.'}</p><label>Received amount (preview only)<input name="received" type="number" min="0" step="0.01" value="0"></label><label>Notes<textarea name="notes" maxlength="2000"></textarea></label><button>Preview Sales Bill</button></form>'''
+    if kind=='GST':
+        state_options='<option value="">Select state / territory</option>'+''.join(f'<option value="{code}">{escape(name)} ({code})</option>' for code,name in STATE_NAMES.items())
+        tax_fields=tax_fields[:tax_fields.index('<label>Place of supply')]+f'<label>Place of supply<select name="state_code" required>{state_options}</select></label>'
+    form=f'''{CSS}<p><a href="/billing/source?kind={kind}">← Choose order / new bill</a></p><h2>{COMPANIES[kind]['name']}</h2>{source}<p class="billing-draft">Draft preview only · no invoice number assigned · no ledger entry</p><form method="post" action="/billing/preview">{hidden(request)}<input type="hidden" name="kind" value="{kind}"><input type="hidden" name="order_id" value="{order_id}"><div data-unified-business><label>Business<input type="search" placeholder="Search business / mobile" autocomplete="off"><select name="client_id" required>{options}</select></label></div><label>Billing name<input name="customer_name" maxlength="200" value="{escape(name,quote=True)}" required></label><label>Billing address<textarea name="customer_address" maxlength="1000" required>{escape(address)}</textarea></label><label>Contact number<input name="customer_phone" maxlength="20" value="{escape(phone or '',quote=True)}"></label>{tax_fields}<label>Bill date<input type="date" name="bill_date" value="{business_today()}" required></label><label>Due date<input type="date" name="due_date" value="{business_today()+timedelta(days=credit_days)}" required></label><label>Transport name<input name="transport" maxlength="150"></label><label>Vehicle number<input name="vehicle" maxlength="30"></label><label>Delivery location<input name="delivery_location" maxlength="300"></label><label>Payment mode<select name="payment_mode"><option>Credit</option><option>Cash</option><option>Bank Transfer</option><option>UPI</option></select></label><div class="full table"><table class="billing-lines"><tr><th>Product</th><th>MRP</th><th>Qty</th><th>Unit price {'including GST' if kind=='GST' else ''}</th><th>Discount %</th>{'<th>HSN</th><th>GST %</th>' if kind=='GST' else ''}</tr>{rows}</table></div><p class="full">{'GST is extracted from the discounted selling price, not added again. HSN and GST rates start from your sample; review each product.' if kind=='GST' else 'No GST is charged on this draft.'}</p><label>Received amount (preview only)<input name="received" type="number" min="0" step="0.01" value="0"></label><label>Notes<textarea name="notes" maxlength="2000"></textarea></label><button>Preview Sales Bill</button></form>'''
     if not order_id:
         form+='''<script>(()=>{const picker=document.querySelector('select[name=client_id]');picker.addEventListener('change',()=>{const selected=picker.selectedOptions[0];for(const [field,key] of [['customer_name','name'],['customer_address','address'],['customer_phone','phone']])document.querySelector('[name='+field+']').value=selected.dataset[key]||'';});})();</script>'''
     return page('Sales Bill Draft',form)
@@ -197,48 +206,81 @@ async def preview(request:Request):
 
 
 def bill_pdf(data):
+    from pathlib import Path
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib import colors
     from reportlab.lib.styles import getSampleStyleSheet
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether
-    from modules.pdf_reports import pdfmetrics  # Register the shared multilingual report font.
+    from reportlab.lib.utils import ImageReader
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether, Image as LogoImage
+    from modules.pdf_reports import pdfmetrics
+
     buffer=BytesIO();styles=getSampleStyleSheet()
-    for style in styles.byName.values():style.fontName='ESONE';style.shaping=1
-    styles['BodyText'].fontSize=8;styles['BodyText'].leading=11
+    for style in styles.byName.values():
+        style.fontName='ESONE';style.shaping=1
+    styles['BodyText'].fontSize=8;styles['BodyText'].leading=10
+    styles['Title'].fontSize=17;styles['Title'].leading=21;styles['Title'].spaceAfter=8
     def cell(value):return Paragraph(escape(str(value)),styles['BodyText'])
+    def logo(filename,width=80,height=50):
+        path=Path(__file__).resolve().parent.parent/'assets'/filename
+        if not path.is_file():return Spacer(width,height)
+        w,h=ImageReader(str(path)).getSize();scale=min(width/w,height/h)
+        return LogoImage(str(path),width=w*scale,height=h*scale)
     c=data['company'];gst=data['kind']=='GST';t=data['totals']
     issued=bool(data.get('issued'));credit=data.get('document_type')=='CREDIT NOTE'
-    label=data.get('document_type') or ('TAX INVOICE' if gst else 'SALES INVOICE')
-    heading=(label+' · '+data.get('invoice_number','')) if issued else 'DRAFT — NOT ISSUED'
-    story=[Paragraph(escape(heading),styles['Title']),Paragraph(c['name'],styles['Heading1']),cell(c['address']),cell('7567240012 | s.shivamexport@gmail.com')]
-    if gst:story.append(cell('GSTIN: '+c['gstin']))
+    kind=data.get('document_type') or ('TAX INVOICE' if gst else 'SALES INVOICE')
+    heading=(kind+' · '+data.get('invoice_number','')) if issued else 'DRAFT — NOT ISSUED'
+    size=landscape(A4) if gst else A4;width=size[0]-56
+    story=[Paragraph(escape(heading),styles['Title'])]
+    centered=styles['BodyText'].clone('CompanyDetails',alignment=1,leading=10)
+    company_text='<font size="12"><b>'+escape(c['name'])+'</b></font><br/>'+escape(c['address'])+'<br/>7567240012 | s.shivamexport@gmail.com'+('<br/>GSTIN: '+escape(c['gstin']) if gst else '')
+    branding=Table([[logo('earthshine-logo.png'),Paragraph(company_text,centered),logo('shivam-export-logo.png') if gst else Spacer(80,50)]],colWidths=[90,width-180,90])
+    branding.setStyle(TableStyle([('VALIGN',(0,0),(-1,-1),'BOTTOM'),('ALIGN',(0,0),(-1,-1),'CENTER'),('BOTTOMPADDING',(0,0),(-1,-1),4)]))
+    story+=[branding,Spacer(1,6)]
     if issued:story.append(cell('Original for Recipient'))
     if data.get('original_invoice'):story.append(cell('Original invoice: '+data['original_invoice']+' | Date: '+data['original_invoice_date']))
-    story += [Spacer(1,14),cell('Bill To: '+data['customer_name']),cell(data['customer_address']),cell('Phone: '+data['customer_phone']+(' | GSTIN: '+data['customer_gstin'] if data['customer_gstin'] else '')),cell('Date: '+data['bill_date']+' | Due: '+data['due_date']+' | Place of supply: '+(data['state'] or '—')),cell('Source order: '+(data['order_number'] or 'Direct bill')),cell('Transport: '+data['transport']+' | Vehicle: '+data['vehicle']+' | Delivery: '+data['delivery_location']),Spacer(1,14)]
+    place=STATE_NAMES.get(data['state'],data['state'])+' ('+data['state']+')' if data['state'] else '—'
+    left='<b>Bill To: '+escape(data['customer_name'])+'</b><br/>'+escape(data['customer_address'])+'<br/>Phone: '+escape(data['customer_phone'])+('<br/>GSTIN: '+escape(data['customer_gstin']) if data['customer_gstin'] else '')
+    right='Date: '+data['bill_date']+' | Due: '+data['due_date']+'<br/>Place of supply: '+escape(place)+'<br/>Source order: '+escape(data['order_number'] or 'Direct bill')
+    if data['transport'] or data['vehicle'] or data['delivery_location']:
+        right+='<br/>Transport: '+escape(data['transport'])+' | Vehicle: '+escape(data['vehicle'])+' | Delivery: '+escape(data['delivery_location'])
+    parties=Table([[Paragraph(left,styles['BodyText']),Paragraph(right,styles['BodyText'])]],colWidths=[width*.52,width*.48])
+    parties.setStyle(TableStyle([('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),0),('TOPPADDING',(0,0),(-1,-1),5),('BOTTOMPADDING',(0,0),(-1,-1),8)]))
+    story.append(parties)
     headers=['Product']+([] if gst else ['MRP'])+['Qty','Unit','Rate incl. GST' if gst else 'Rate','Disc %']+(['HSN','GST %','Taxable','CGST','SGST','IGST'] if gst else [])+['Amount']
     rows=[[cell(h) for h in headers]]
     for row in data['lines']:
         values=[row['name']]+([] if gst else [money(row['mrp'])])+[row['quantity'],'Pcs',money(row['rate']),row['discount']]+([row['hsn'],row['gst'],money(row['taxable']),money(row['cgst']),money(row['sgst']),money(row['igst'])] if gst else [])+[money(row['net'])]
         rows.append([cell(v) for v in values])
-    size=landscape(A4) if gst else A4;width=size[0]-56;weights=([3.4,.45,.45,.9,.6,.65,.55,1,.85,.85,.85,1] if gst else [3.4,.9,.45,.45,.9,.6,1]);table=Table(rows,colWidths=[width*w/sum(weights) for w in weights],repeatRows=1,splitInRow=1)
-    table.setStyle(TableStyle([('GRID',(0,0),(-1,-1),.3,colors.HexColor('#dddddd')),('BACKGROUND',(0,0),(-1,0),colors.HexColor('#eee4cc')),('VALIGN',(0,0),(-1,-1),'TOP'),('TOPPADDING',(0,0),(-1,-1),6),('BOTTOMPADDING',(0,0),(-1,-1),6)]));story += [table,Spacer(1,14)]
-    if issued and data.get('batches'):
-        story.append(cell('Stock trace: '+'; '.join(s+' / '+(b or 'batch not provided')+' / '+str(q)+' Pcs' for s,b,q in data['batches'])))
-    summary_start=len(story)
+    weights=[3.4,.45,.45,.9,.6,.65,.55,1,.85,.85,.85,1] if gst else [3.4,.9,.45,.45,.9,.6,1]
+    items=Table(rows,colWidths=[width*w/sum(weights) for w in weights],repeatRows=1,splitInRow=1)
+    items.setStyle(TableStyle([('GRID',(0,0),(-1,-1),.3,colors.HexColor('#cccccc')),('BACKGROUND',(0,0),(-1,0),colors.HexColor('#eee4cc')),('VALIGN',(0,0),(-1,-1),'TOP'),('TOPPADDING',(0,0),(-1,-1),5),('BOTTOMPADDING',(0,0),(-1,-1),5)]))
+    story += [items,Spacer(1,7)]
+    batches=[PRODUCTS_NAME+' / '+batch+' / '+str(qty)+' Pcs' for PRODUCTS_NAME,batch,qty in data.get('batches',[]) if batch]
+    if batches:story += [cell('Batch details: '+'; '.join(batches)),Spacer(1,4)]
+    totals=[]
     for label,key in [('Taxable value','taxable'),('CGST','cgst'),('SGST','sgst'),('IGST','igst'),('Subtotal','net'),('Round off','round_off'),('Total','total'),('Received (preview)','received'),('Balance','balance')]:
         if not gst and key in {'taxable','cgst','sgst','igst'}:continue
         if issued and credit and key in {'received','balance'}:continue
         if issued and key=='received':label='Allocated payments / credits'
-        story.append(cell(label+': INR '+money(t[key])))
-    if issued and data.get('return_credit'):story.append(cell('Return credit: INR '+money(data['return_credit'])))
-    story += [cell('Amount in words: '+amount_words(t['total'])),cell('Existing outstanding: INR '+money(data['existing_outstanding'])),cell('Projected outstanding: INR '+money(data['existing_outstanding']+t['balance'])),cell('Payment mode: '+data['payment_mode']),Spacer(1,12),cell('Bank: '+c['bank']),cell('Account: '+c['account']+' | IFSC: '+c['ifsc']),cell(data['notes']),Spacer(1,12),cell('Preview only. No invoice number, payment receipt or ledger entry has been created.')]
-    if issued:
-        # Original draft-only balance projections are not part of an issued document.
-        story=[item for item in story if not (getattr(item,'text','').startswith(('Existing outstanding:','Projected outstanding:','Preview only.')))]
-        story += [cell('Reverse charge: No'),Spacer(1,18),cell('For '+c['name']+' — Authorised signatory: ____________________')]
-    else:
-        story[summary_start:]=[KeepTogether(story[summary_start:])]
+        totals.append([cell(label),cell('INR '+money(t[key]))])
+    if issued and data.get('return_credit'):totals.insert(-1,[cell('Return credit'),cell('INR '+money(data['return_credit']))])
+    summary=Table(totals,colWidths=[width*.27,width*.18])
+    summary.setStyle(TableStyle([('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),2),('RIGHTPADDING',(0,0),(-1,-1),2),('TOPPADDING',(0,0),(-1,-1),1),('BOTTOMPADDING',(0,0),(-1,-1),1),('LINEABOVE',(0,-1),(-1,-1),.4,colors.HexColor('#bbbbbb'))]))
+    details=[cell('Amount in words: '+amount_words(t['total'])),Spacer(1,8)]
+    if not issued:
+        details += [cell('Existing outstanding: INR '+money(data['existing_outstanding'])),cell('Projected outstanding: INR '+money(data['existing_outstanding']+t['balance']))]
+    if not credit:
+        details += [cell('Payment mode: '+data['payment_mode']),Spacer(1,6),cell('Bank: '+c['bank']),cell('Account: '+c['account']+' | IFSC: '+c['ifsc'])]
+    if data['notes']:details += [Spacer(1,5),cell(data['notes'])]
+    details += [Spacer(1,8),cell('Reverse charge: No' if issued else 'Preview only. No invoice number, payment receipt or ledger entry has been created.')]
+    final=Table([[details,summary]],colWidths=[width*.55,width*.45])
+    final.setStyle(TableStyle([('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),0),('RIGHTPADDING',(0,0),(-1,-1),0)]))
+    block=[final]
+    if issued:block += [Spacer(1,16),cell('For '+c['name']+' — Authorised signatory: ____________________')]
+    story.append(KeepTogether(block))
     def footer(canvas,doc):
-        canvas.setFont('Helvetica',8);canvas.drawString(28,18,'ESONE | '+(data.get('invoice_number','') if issued else 'DRAFT — NOT ISSUED'));canvas.drawRightString(size[0]-28,18,'Page '+str(doc.page))
-    SimpleDocTemplate(buffer,pagesize=size,leftMargin=28,rightMargin=28,topMargin=28,bottomMargin=35).build(story,onFirstPage=footer,onLaterPages=footer)
+        canvas.setFont('Helvetica',8)
+        canvas.drawString(28,18,'ESONE | '+(data.get('invoice_number','') if issued else 'DRAFT — NOT ISSUED'))
+        canvas.drawRightString(size[0]-28,18,'Page '+str(doc.page))
+    SimpleDocTemplate(buffer,pagesize=size,leftMargin=28,rightMargin=28,topMargin=24,bottomMargin=32).build(story,onFirstPage=footer,onLaterPages=footer)
     return buffer.getvalue()
