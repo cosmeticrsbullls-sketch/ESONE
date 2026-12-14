@@ -74,7 +74,7 @@ def navigation(path, name, role):
     management=role in {'SUPER_ADMIN','MANAGEMENT','OFFICE'}
     links=[('/workspace','Home','dashboard'),('/workspace/sales','Sales','visits'),('/workspace/collection','Collection','collection'),('/workspace/demo','Demo','demos'),('/orders','Book Order','order'),('/attendance','Attendance','attendance'),('/notifications','Notifications','bell')]
     if management:links += [('/command-center','Command Center','reports')]
-    links += [('/account/password','Change Password','lock')]
+    links += [('/company-policy','Company Policy','reports'),('/account/password','Change Password','lock')]
     items=''.join(f'<a href="{url}" class="{"active" if path==url or (url not in {"/workspace","/command-center","/mobile","/calls/new"} and path.startswith(url+"/")) or (url=="/operations" and path.startswith("/ptps/")) else ""}">{icon(key)}{label}</a>' for url,label,key in links)
     current=next((label for url,label,key in sorted(links,key=lambda item:len(item[0]),reverse=True) if path==url or path.startswith(url+'/')),'Workspace')
     dropdown='<label class="mobile-menu">Menu<select aria-label="Main menu" onchange="if(this.value)location.href=this.value">'+''.join(f'<option value="{url}" {"selected" if label==current else ""}>{label}</option>' for url,label,key in links)+'</select></label>'
