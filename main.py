@@ -69,6 +69,8 @@ from modules.web_push import router as push_router
 app.include_router(push_router)
 from modules.access_policy import router as access_policy_router
 app.include_router(access_policy_router)
+from modules.company_policy import router as company_policy_router
+app.include_router(company_policy_router)
 
 app.add_middleware(
     SessionMiddleware,
@@ -328,6 +330,8 @@ def command_center(request: Request):
         cards.insert(0,("clients", "Device Approvals", "Review employee browser requests and revoke lost devices.", "/command-center/devices"))
         cards.insert(0,("reports", "Generate Sales Bill", "GST: Shivam Export · Non-GST: Shivam Cosmetics. Create from sales order or directly.", "/billing"))
         cards.insert(0,("visits", "Live Activity", "Team activity, visit counters and last known GPS locations.", "/live-activity"))
+        cards += [("reports","Issued Bills & Business Ledger","Numbered invoices, bill-wise balances and payment allocations.","/billing/invoices"),("collection","Payment Receipts","Record collections and verify bank/cash receipt.","/collections/receipts"),("order","Inventory","Opening stock, receipts, stock movements and optional batches.","/inventory"),("order","Returns & Credit Notes","Review returns, record physical receipt and approved credits.","/returns")]
+    cards.append(("reports","Company Policy","Search company rules by subject in English or Gujarati keywords.","/company-policy"))
     from modules.notifications import inbox_card
     summary += inbox_card(request)
     if role in {"SUPER_ADMIN", "MANAGEMENT"}: cards.append(("clients", "Staff Password Reset", "Reset an approved employee password with an audit record.", "/command-center/passwords"))
@@ -1221,6 +1225,11 @@ def health():
     return {"status": "ok", "service": "ESONE"}
 
 
+@app.get("/health/release", include_in_schema=False)
+def release_health():
+    return {"service":"ESONE","release":"2026.12.14.1","batch_number_required":False}
+
+
 from modules.operations import router as operations_router
 app.include_router(operations_router)
 
@@ -1345,3 +1354,6 @@ app.include_router(live_activity_router)
 
 from modules.billing import router as billing_router
 app.include_router(billing_router)
+
+from modules.finance import router as finance_router
+app.include_router(finance_router)

@@ -162,13 +162,23 @@ def read_bill(form,db):
 
 def preview_html(data):
     d=data;c=d['company'];t=d['totals'];gst=d['kind']=='GST'
+    issued=bool(d.get('issued'));credit=d.get('document_type')=='CREDIT NOTE'
+    label=d.get('document_type') or ('TAX INVOICE' if gst else 'SALES INVOICE')
+    heading=escape(label+' · '+d.get('invoice_number','')) if issued else 'DRAFT — NOT ISSUED'
+    original=('<p>Original invoice: '+escape(d['original_invoice'])+' · '+escape(d['original_invoice_date'])+'</p>') if d.get('original_invoice') else ''
+    final_note=('Reverse charge: No. For '+escape(c['name'])+' — Authorised signatory: ____________________') if issued else 'Preview only. No invoice number, payment receipt or outstanding entry has been created.'
     headers=['Product']+([] if gst else ['MRP'])+['Qty','Unit','Unit price','Discount %']+(['HSN','GST %','Taxable','CGST','SGST','IGST'] if gst else [])+['Amount']
     rows=''
     for row in d['lines']:
         cells=[row['name']]+([] if gst else [money(row['mrp'])])+[row['quantity'],'Pcs',money(row['rate']),str(row['discount'])]+([row['hsn'],str(row['gst']),money(row['taxable']),money(row['cgst']),money(row['sgst']),money(row['igst'])] if gst else [])+[money(row['net'])]
         rows+='<tr>'+''.join('<td>'+escape(str(value))+'</td>' for value in cells)+'</tr>'
     summary=[('Before discount',t['gross']),('Discount',t['discount_amount'])]+([('Taxable value',t['taxable']),('CGST',t['cgst']),('SGST',t['sgst']),('IGST',t['igst'])] if gst else [])+[('Subtotal',t['net']),('Round off',t['round_off']),('Total',t['total']),('Received (preview)',t['received']),('Bill balance',t['balance']),('Existing outstanding',d['existing_outstanding']),('Projected outstanding',d['existing_outstanding']+t['balance'])]
-    return f'''<div class="billing-preview"><p class="billing-draft">DRAFT — NOT ISSUED</p><h2>{c['name']}</h2><p>{escape(c['address'])}<br>Phone: 7567240012 · s.shivamexport@gmail.com{('<br>GSTIN: '+c['gstin']) if gst else ''}</p><div class="billing-parties"><div><h3>Bill To</h3><strong>{escape(d['customer_name'])}</strong><p>{escape(d['customer_address'])}<br>{escape(d['customer_phone'])}{('<br>GSTIN: '+d['customer_gstin']) if d['customer_gstin'] else ''}</p></div><div><p>Bill date: {d['bill_date']}<br>Due date: {d['due_date']}<br>Source order: {escape(d['order_number'] or 'Direct bill')}<br>Place of supply state: {escape(d['state'] or '—')}<br>Payment mode: {d['payment_mode']}</p><p>Transport: {escape(d['transport'])}<br>Vehicle: {escape(d['vehicle'])}<br>Delivery: {escape(d['delivery_location'])}</p></div></div><div class="table"><table><tr>{''.join('<th>'+h+'</th>' for h in headers)}</tr>{rows}</table></div><div class="billing-summary">{''.join('<p><span>'+label+'</span><strong>₹'+money(value)+'</strong></p>' for label,value in summary)}</div><p><strong>Amount in words:</strong> {amount_words(t['total'])}</p><p>Bank: {c['bank']}<br>Account: {c['account']} · IFSC: {c['ifsc']}</p><p>{escape(d['notes'])}</p><p class="billing-draft">Preview only. No invoice number, payment receipt or outstanding entry has been created.</p></div>'''
+    if issued:
+        summary=[(label,value) for label,value in summary if label not in {'Existing outstanding','Projected outstanding'}]
+        summary=[('Allocated payments / credits' if label=='Received (preview)' else label,value) for label,value in summary]
+        if credit: summary=[(label,value) for label,value in summary if label not in {'Allocated payments / credits','Bill balance'}]
+        elif d.get('return_credit'): summary.insert(-1,('Return credit',d['return_credit']))
+    return f'''<div class="billing-preview"><p class="billing-draft">{heading}</p>{original}<h2>{c['name']}</h2><p>{escape(c['address'])}<br>Phone: 7567240012 · s.shivamexport@gmail.com{('<br>GSTIN: '+c['gstin']) if gst else ''}</p><div class="billing-parties"><div><h3>Bill To</h3><strong>{escape(d['customer_name'])}</strong><p>{escape(d['customer_address'])}<br>{escape(d['customer_phone'])}{('<br>GSTIN: '+d['customer_gstin']) if d['customer_gstin'] else ''}</p></div><div><p>Bill date: {d['bill_date']}<br>Due date: {d['due_date']}<br>Source order: {escape(d['order_number'] or 'Direct bill')}<br>Place of supply state: {escape(d['state'] or '—')}<br>Payment mode: {d['payment_mode']}</p><p>Transport: {escape(d['transport'])}<br>Vehicle: {escape(d['vehicle'])}<br>Delivery: {escape(d['delivery_location'])}</p></div></div><div class="table"><table><tr>{''.join('<th>'+h+'</th>' for h in headers)}</tr>{rows}</table></div><div class="billing-summary">{''.join('<p><span>'+label+'</span><strong>₹'+money(value)+'</strong></p>' for label,value in summary)}</div><p><strong>Amount in words:</strong> {amount_words(t['total'])}</p><p>Bank: {c['bank']}<br>Account: {c['account']} · IFSC: {c['ifsc']}</p><p>{escape(d['notes'])}</p><p class="billing-draft">{final_note}</p></div>'''
 
 @router.post('/billing/preview')
 async def preview(request:Request):
@@ -180,7 +190,9 @@ async def preview(request:Request):
         with SessionLocal() as db:data=read_bill(form,db)
     except (ValueError,InvalidOperation) as error:return HTMLResponse(page('Check Bill Details','<p>'+escape(str(error))+'</p><p>Use browser Back to correct your draft.</p>'),400)
     if str(form.get('output',''))=='pdf':return Response(bill_pdf(data),media_type='application/pdf',headers={'Content-Disposition':'attachment; filename="ESONE_draft_sales_bill.pdf"','Cache-Control':'no-store'})
-    controls='<div class="billing-actions"><p>Review this draft before invoice issuance is enabled.</p><form method="post" action="/billing/preview">'+''.join(f'<input type="hidden" name="{escape(str(k),quote=True)}" value="{escape(str(v),quote=True)}">' for k,v in form.multi_items() if k!='output')+'<button name="output" value="pdf">Download Draft PDF</button></form><p>Use browser Back to edit this preview.</p></div>'
+    controls='<div class="billing-actions"><p>Review this draft, then use Issue Invoice below when ready.</p><p>Your browser saves the PDF in Downloads.</p><form method="post" action="/billing/preview" data-download-form>'+''.join(f'<input type="hidden" name="{escape(str(k),quote=True)}" value="{escape(str(v),quote=True)}">' for k,v in form.multi_items() if k!='output')+'<button name="output" value="pdf">Download Draft PDF</button></form><p>Use browser Back to edit this preview.</p></div>'
+    from modules.finance import issue_controls
+    controls += issue_controls(request,form,data)
     return HTMLResponse(page('Sales Bill Preview',CSS+preview_html(data)+controls),headers={'Cache-Control':'no-store'})
 
 
@@ -195,8 +207,13 @@ def bill_pdf(data):
     styles['BodyText'].fontSize=8;styles['BodyText'].leading=11
     def cell(value):return Paragraph(escape(str(value)),styles['BodyText'])
     c=data['company'];gst=data['kind']=='GST';t=data['totals']
-    story=[Paragraph('DRAFT — NOT ISSUED',styles['Title']),Paragraph(c['name'],styles['Heading1']),cell(c['address']),cell('7567240012 | s.shivamexport@gmail.com')]
+    issued=bool(data.get('issued'));credit=data.get('document_type')=='CREDIT NOTE'
+    label=data.get('document_type') or ('TAX INVOICE' if gst else 'SALES INVOICE')
+    heading=(label+' · '+data.get('invoice_number','')) if issued else 'DRAFT — NOT ISSUED'
+    story=[Paragraph(escape(heading),styles['Title']),Paragraph(c['name'],styles['Heading1']),cell(c['address']),cell('7567240012 | s.shivamexport@gmail.com')]
     if gst:story.append(cell('GSTIN: '+c['gstin']))
+    if issued:story.append(cell('Original for Recipient'))
+    if data.get('original_invoice'):story.append(cell('Original invoice: '+data['original_invoice']+' | Date: '+data['original_invoice_date']))
     story += [Spacer(1,14),cell('Bill To: '+data['customer_name']),cell(data['customer_address']),cell('Phone: '+data['customer_phone']+(' | GSTIN: '+data['customer_gstin'] if data['customer_gstin'] else '')),cell('Date: '+data['bill_date']+' | Due: '+data['due_date']+' | Place of supply: '+(data['state'] or '—')),cell('Source order: '+(data['order_number'] or 'Direct bill')),cell('Transport: '+data['transport']+' | Vehicle: '+data['vehicle']+' | Delivery: '+data['delivery_location']),Spacer(1,14)]
     headers=['Product']+([] if gst else ['MRP'])+['Qty','Unit','Rate incl. GST' if gst else 'Rate','Disc %']+(['HSN','GST %','Taxable','CGST','SGST','IGST'] if gst else [])+['Amount']
     rows=[[cell(h) for h in headers]]
@@ -205,13 +222,23 @@ def bill_pdf(data):
         rows.append([cell(v) for v in values])
     size=landscape(A4) if gst else A4;width=size[0]-56;weights=([3.4,.45,.45,.9,.6,.65,.55,1,.85,.85,.85,1] if gst else [3.4,.9,.45,.45,.9,.6,1]);table=Table(rows,colWidths=[width*w/sum(weights) for w in weights],repeatRows=1,splitInRow=1)
     table.setStyle(TableStyle([('GRID',(0,0),(-1,-1),.3,colors.HexColor('#dddddd')),('BACKGROUND',(0,0),(-1,0),colors.HexColor('#eee4cc')),('VALIGN',(0,0),(-1,-1),'TOP'),('TOPPADDING',(0,0),(-1,-1),6),('BOTTOMPADDING',(0,0),(-1,-1),6)]));story += [table,Spacer(1,14)]
+    if issued and data.get('batches'):
+        story.append(cell('Stock trace: '+'; '.join(s+' / '+(b or 'batch not provided')+' / '+str(q)+' Pcs' for s,b,q in data['batches'])))
     summary_start=len(story)
     for label,key in [('Taxable value','taxable'),('CGST','cgst'),('SGST','sgst'),('IGST','igst'),('Subtotal','net'),('Round off','round_off'),('Total','total'),('Received (preview)','received'),('Balance','balance')]:
         if not gst and key in {'taxable','cgst','sgst','igst'}:continue
+        if issued and credit and key in {'received','balance'}:continue
+        if issued and key=='received':label='Allocated payments / credits'
         story.append(cell(label+': INR '+money(t[key])))
+    if issued and data.get('return_credit'):story.append(cell('Return credit: INR '+money(data['return_credit'])))
     story += [cell('Amount in words: '+amount_words(t['total'])),cell('Existing outstanding: INR '+money(data['existing_outstanding'])),cell('Projected outstanding: INR '+money(data['existing_outstanding']+t['balance'])),cell('Payment mode: '+data['payment_mode']),Spacer(1,12),cell('Bank: '+c['bank']),cell('Account: '+c['account']+' | IFSC: '+c['ifsc']),cell(data['notes']),Spacer(1,12),cell('Preview only. No invoice number, payment receipt or ledger entry has been created.')]
-    story[summary_start:]=[KeepTogether(story[summary_start:])]
+    if issued:
+        # Original draft-only balance projections are not part of an issued document.
+        story=[item for item in story if not (getattr(item,'text','').startswith(('Existing outstanding:','Projected outstanding:','Preview only.')))]
+        story += [cell('Reverse charge: No'),Spacer(1,18),cell('For '+c['name']+' — Authorised signatory: ____________________')]
+    else:
+        story[summary_start:]=[KeepTogether(story[summary_start:])]
     def footer(canvas,doc):
-        canvas.setFont('Helvetica',8);canvas.drawString(28,18,'ESONE | DRAFT — NOT ISSUED');canvas.drawRightString(size[0]-28,18,'Page '+str(doc.page))
+        canvas.setFont('Helvetica',8);canvas.drawString(28,18,'ESONE | '+(data.get('invoice_number','') if issued else 'DRAFT — NOT ISSUED'));canvas.drawRightString(size[0]-28,18,'Page '+str(doc.page))
     SimpleDocTemplate(buffer,pagesize=size,leftMargin=28,rightMargin=28,topMargin=28,bottomMargin=35).build(story,onFirstPage=footer,onLaterPages=footer)
     return buffer.getvalue()

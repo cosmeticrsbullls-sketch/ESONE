@@ -79,6 +79,8 @@ def detail(order_id:int,request:Request):
         o,a,c,lines=found
         rows=''.join(f'<tr><td>{escape(l.name)}</td><td>{l.quantity}</td><td>₹{l.mrp}</td><td>{l.discount_percent}%</td><td>₹{l.amount}</td></tr>' for l in lines)
         content=f'<h2>{escape(o.order_number or str(o.id))}</h2><p>{escape(c.business_name)} · {escape(o.status)}</p><div class="table"><table><tr><th>Product</th><th>Qty</th><th>MRP</th><th>Discount</th><th>Amount</th></tr>{rows}</table></div><h2>Total ₹{o.total_amount}</h2>'+share_button(f'/orders/{order_id}/pdf',f'ESONE_order_{order_id}.pdf')
+        from modules.finance import fulfilment_controls
+        content+=fulfilment_controls(db,request,o)
     return page('Order Details',content+SHARE_SCRIPT)
 
 @router.get('/orders/{order_id}/pdf')

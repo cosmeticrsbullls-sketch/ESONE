@@ -35,6 +35,8 @@ def mail_settings():
 
 @router.get('/forgot-password',response_class=HTMLResponse)
 def forgot(request:Request):
+    if mail_settings() is None:
+        return HTMLResponse(page('Account recovery','<p>Contact your Office or Management team to reset your approved ESONE account. They can use Staff Password Reset in Command Center.</p><p><a href="/login">Return to sign in</a></p>'),headers={'Cache-Control':'no-store'})
     return HTMLResponse(page('Forgot password',f'<form method="post">{hidden(request)}<label>Registered email<input type="email" name="email" autocomplete="email" required></label><button>Email reset link</button></form>'))
 
 @router.post('/forgot-password')
