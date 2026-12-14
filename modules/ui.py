@@ -73,8 +73,9 @@ CSS += '''
 def navigation(path, name, role):
     management=role in {'SUPER_ADMIN','MANAGEMENT','OFFICE'}
     links=[('/workspace','Home','dashboard'),('/workspace/sales','Sales','visits'),('/workspace/collection','Collection','collection'),('/workspace/demo','Demo','demos'),('/orders','Book Order','order'),('/attendance','Attendance','attendance'),('/notifications','Notifications','bell')]
-    if management:links += [('/command-center','Command Center','reports')]
-    links += [('/account/password','Change Password','lock')]
+    if management:links += [('/command-center','Command Center','reports'),('/billing/invoices','Billing & Ledger','reports'),('/inventory','Inventory','order')]
+    if role in {'SUPER_ADMIN','MANAGEMENT','OFFICE','SALES'}:links += [('/collections/receipts','Payment Receipts','collection'),('/returns','Returns & Credit','order')]
+    links += [('/company-policy','Company Policy','reports'),('/account/password','Change Password','lock')]
     items=''.join(f'<a href="{url}" class="{"active" if path==url or (url not in {"/workspace","/command-center","/mobile","/calls/new"} and path.startswith(url+"/")) or (url=="/operations" and path.startswith("/ptps/")) else ""}">{icon(key)}{label}</a>' for url,label,key in links)
     current=next((label for url,label,key in sorted(links,key=lambda item:len(item[0]),reverse=True) if path==url or path.startswith(url+'/')),'Workspace')
     dropdown='<label class="mobile-menu">Menu<select aria-label="Main menu" onchange="if(this.value)location.href=this.value">'+''.join(f'<option value="{url}" {"selected" if label==current else ""}>{label}</option>' for url,label,key in links)+'</select></label>'
@@ -126,7 +127,10 @@ document.addEventListener('click',event=>{
  queueMicrotask(()=>{if(!event.defaultPrevented){link.classList.add('is-navigating');link.setAttribute('aria-busy','true');pendingLinks.add(link);}});
 });
 document.addEventListener('submit',event=>{
- const form=event.target;if(pendingForms.has(form)){event.preventDefault();return;}
+ const form=event.target;
+ // A native attachment response does not navigate; leave download forms reusable.
+ if(form.hasAttribute('data-download-form'))return;
+ if(pendingForms.has(form)){event.preventDefault();return;}
  if(event.defaultPrevented)return;
  const button=event.submitter;
  // Run after form-specific validation/GPS handlers; keep submitter name/value intact.
@@ -166,3 +170,6 @@ CSS += """
 .esone-app .business-suggestions button[aria-selected=true]{background:#fff2d4!important}
 [data-unified-business]>small{display:block}
 """
+
+CSS += '.esone-sidebar .esone-links{overflow-y:auto;min-height:0;flex:1}.finance-nav{display:flex;flex-wrap:wrap;gap:10px}.policy-item summary{min-height:44px}.workflow form[method=post] label.finance-check{display:flex;align-items:flex-start;gap:9px}.workflow label.finance-check input[type=checkbox]{width:20px!important;min-width:20px;min-height:20px;height:20px;flex:0 0 20px;margin-top:3px!important}'
+CSS += '@media(max-width:700px){.finance-workspace form[method=post]{grid-template-columns:minmax(0,1fr)!important;gap:8px!important}.finance-workspace form,.finance-workspace input,.finance-workspace select,.finance-workspace textarea{min-width:0;max-width:100%}.finance-nav{line-height:2}}'

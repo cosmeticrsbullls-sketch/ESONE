@@ -216,3 +216,8 @@ class UserAccessPolicy(Base):
     access_type=Column(String(10),nullable=False)
     updated_by=Column(Integer,ForeignKey('users.id'))
     updated_at=Column(DateTime,server_default=func.now(),onupdate=func.now())
+
+# Additive finance tables are registered for the existing explicit init_db.py step.
+from modules.finance_models import (FinanceCounter, ClientAccount, SalesInvoice,
+    StockLot, StockMovement, InvoiceStock, PaymentReceipt, PaymentAllocation,
+    ReturnRequest, ReturnEvidence, CreditNote)

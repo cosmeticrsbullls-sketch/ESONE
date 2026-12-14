@@ -52,6 +52,10 @@ def confirm_balances(identity:int,request:Request,csrf:str=Form(...),selected:li
                 if db.query(SalesOrder).filter_by(order_number=ref).first():return HTMLResponse('A selected invoice reference already exists. Unselect that row or correct the full reference.',409)
                 cid=int(client_id[index]) if client_id[index] else None
                 if cid and not db.get(Client,cid):raise ValueError()
+                if cid and adjust_balance=='yes':
+                    from modules.finance_models import ClientAccount
+                    if db.get(ClientAccount,cid):
+                        return HTMLResponse('A selected business uses the live Finance ledger. Import this history without adding to its balance, or reconcile it through the Finance ledger first. No records were added.',409)
                 if not cid and (create_missing!='yes' or not row['customer_name'] or len(row['customer_name'])>200 or len(row['phone'])>20 or len(row['area'])>120):raise ValueError()
                 plan.append((index,row,ref,value,total,cid))
         except (ValueError,InvalidOperation):return HTMLResponse('Check selected client matches, invoice references and balances. No records were added.',400)

@@ -2,6 +2,8 @@
 
 Earthshine Professional business operations app, built with FastAPI and SQLAlchemy.
 
+The 14 December launch update adds searchable Company Policy, issued invoices, verified FIFO collections, company-specific stock with **optional batch numbers**, returns/credit notes and order fulfilment. See [launch behavior and verification](docs/LAUNCH_2026_12_14.md). Real opening stock and approved customer terms are entered by authorised staff; the app does not seed financial records.
+
 ## Run
 
 ```bash

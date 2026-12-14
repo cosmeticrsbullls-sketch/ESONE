@@ -16,6 +16,7 @@ class BillingMathTests(unittest.TestCase):
         self.assertEqual(amount_words(Decimal('79008')), 'Seventy Nine Thousand Eight Rupees Only')
         self.assertEqual(amount_words(Decimal('309804')), 'Three Lakh Nine Thousand Eight Hundred Four Rupees Only')
         self.assertEqual(amount_words(Decimal('0')), 'Zero Rupees Only')
+        self.assertEqual(amount_words(Decimal('999.50')), 'Nine Hundred Ninety Nine Rupees And Fifty Paise Only')
     def test_gst_is_extracted_not_added_again(self):
         rows,t=calculate([self.row()],'GST','23')
         self.assertEqual((t['taxable'],t['igst'],t['total']),(Decimal('1000'),Decimal('180'),Decimal('1180')))
@@ -67,7 +68,7 @@ class BillingRouteTests(unittest.TestCase):
         with SessionLocal() as db:
             before=(db.query(Activity).count(),db.query(AuditLog).count(),db.query(SalesOrder).count(),db.get(Client,1).outstanding_amount)
         for kind,company in [('GST','SHIVAM EXPORT'),('NON_GST','SHIVAM COSMETICS')]:
-            r=self.client.post('/billing/preview',data=self.form(kind));self.assertEqual(r.status_code,200);self.assertIn(company,r.text);self.assertIn('DRAFT — NOT ISSUED',r.text)
+            r=self.client.post('/billing/preview',data=self.form(kind));self.assertEqual(r.status_code,200);self.assertIn(company,r.text);self.assertIn('DRAFT — NOT ISSUED',r.text);self.assertIn('data-download-form',r.text)
             pdf=self.client.post('/billing/preview',data=self.form(kind,output='pdf'))
             self.assertEqual(pdf.headers['content-type'],'application/pdf')
             content=''.join(p.extract_text() for p in PdfReader(BytesIO(pdf.content)).pages)

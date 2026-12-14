@@ -144,6 +144,10 @@ def confirm(identity:int,request:Request,csrf:str=Form(...),client_id:int=Form(.
         if entry.status=='CONFIRMED':return RedirectResponse(f'/imports/{identity}',303)
         client=db.query(Client).filter_by(id=client_id).with_for_update().first()
         if not client:return HTMLResponse('Select a registered client',400)
+        if adjust_balance=='yes':
+            from modules.finance_models import ClientAccount
+            if db.get(ClientAccount,client_id):
+                return HTMLResponse('This business uses the live Finance ledger. Keep this import as history without changing its balance; record new payments through Payment Receipts and new invoices through Billing.',409)
         if entry.kind=='BILL':
             if db.query(SalesOrder).filter_by(order_number=reference.strip()).first():return HTMLResponse('This invoice reference already exists.',409)
         elif linked:
