@@ -42,6 +42,11 @@ def approved_session(request: Request):
 
 @asynccontextmanager
 async def lifespan(app):
+    from modules.fresh_start import maintenance_requested
+    if maintenance_requested():
+        # No attendance reconciliation or notification delivery during the explicit reset.
+        yield
+        return
     from modules.auto_attendance import attendance_clock
     clock = asyncio.create_task(attendance_clock())
     from modules.web_push import push_clock
@@ -58,6 +63,14 @@ async def lifespan(app):
 
 
 app = FastAPI(dependencies=[Depends(approved_session)], title="ESONE", lifespan=lifespan)
+
+@app.middleware('http')
+async def fresh_start_maintenance(request: Request, call_next):
+    from modules.fresh_start import maintenance_requested
+    if maintenance_requested() and request.url.path not in {'/health', '/health/ready', '/health/release'}:
+        return HTMLResponse('<h1>ESONE maintenance</h1><p>Preparing a fresh workspace. Please return shortly.</p>',
+            status_code=503, headers={'Retry-After': '120', 'Cache-Control': 'no-store'})
+    return await call_next(request)
 
 from modules.privacy import router as privacy_router
 app.include_router(privacy_router)
