@@ -69,6 +69,8 @@ from modules.web_push import router as push_router
 app.include_router(push_router)
 from modules.access_policy import router as access_policy_router
 app.include_router(access_policy_router)
+from modules.company_policy import router as company_policy_router
+app.include_router(company_policy_router)
 
 app.add_middleware(
     SessionMiddleware,
