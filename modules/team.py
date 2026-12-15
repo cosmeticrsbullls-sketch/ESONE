@@ -9,6 +9,7 @@ from database.models import User, EmployeeProfile, Attendance
 from modules.workflows import hidden, page, now, audit
 from modules.field_intake import valid_gps
 from modules.operations import access
+from modules.roles import FIELD_ROLES, role_label
 from secrets import compare_digest
 import math
 router=APIRouter()
@@ -75,7 +76,7 @@ def employees(request:Request):
     with SessionLocal() as db:
         rows=''
         for u,p in db.query(User,EmployeeProfile).outerjoin(EmployeeProfile,EmployeeProfile.user_id==User.id).order_by(User.full_name).all():
-            rows+=f'<tr><td><a href="/employees/{u.id}">{escape(u.full_name)}</a></td><td>{escape(u.email)}</td><td>{escape(u.role)}</td><td>{"Active" if u.is_active else "Inactive"}</td><td>{escape(p.employee_code or "") if p else ""}</td><td>{escape(p.phone or "") if p else ""}</td><td>{escape(p.base_city or "") if p else ""}</td></tr>'
+            rows+=f'<tr><td><a href="/employees/{u.id}">{escape(u.full_name)}</a></td><td>{escape(u.email)}</td><td>{escape(role_label(u.role))}</td><td>{"Active" if u.is_active else "Inactive"}</td><td>{escape(p.employee_code or "") if p else ""}</td><td>{escape(p.phone or "") if p else ""}</td><td>{escape(p.base_city or "") if p else ""}</td></tr>'
     return page('Employee Master','<p>Registered accounts appear here. Profile edits preserve login email, role and approval.</p><a href="/users">Account registration / access</a><div class="table"><table><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Code</th><th>Phone</th><th>Base city</th></tr>'+rows+'</table></div>')
 
 FIELDS={'employee_code':40,'phone':20,'designation':100,'department':100,'base_city':100,'joining_date':10,'emergency_contact':100}
@@ -88,7 +89,7 @@ def profile(user_id:int,request:Request):
         if not u:return HTMLResponse('Employee not found',404)
         inputs=''.join(f'<label>{key.replace("_"," ").title()}<input name="{key}" maxlength="{limit}" type="{"date" if key=="joining_date" else "text"}" value="{escape(str(getattr(p,key) or "") if p else "",quote=True)}"></label>' for key,limit in FIELDS.items())
         access_link=f'<p><a href="/command-center/access/{user_id}">Access / Reset Device / Reset Password</a></p>' if request.session.get('role')=='SUPER_ADMIN' else ''
-        return page('Employee Details',access_link+f'<h2>{escape(u.full_name)}</h2><p>{escape(u.email)} · {escape(u.role)}</p><form method="post">{hidden(request)}{inputs}<button>Save Details</button></form>')
+        return page('Employee Details',access_link+f'<h2>{escape(u.full_name)}</h2><p>{escape(u.email)} · {escape(role_label(u.role))}</p><form method="post">{hidden(request)}{inputs}<button>Save Details</button></form>')
 
 @router.post('/employees/{user_id}')
 async def save_profile(user_id:int,request:Request):
@@ -265,7 +266,7 @@ async def salon_create(request: Request):
             }, status_code=409)
         client = Client(
             **values, client_type=client_type, latitude=latitude, longitude=longitude, created_by=request.session['user_id'],
-            assigned_sales_id=request.session['user_id'] if request.session['role'] == 'SALES' else None,
+            assigned_sales_id=request.session['user_id'] if request.session['role'] in FIELD_ROLES else None,
         )
         db.add(client)
         db.flush()

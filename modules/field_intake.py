@@ -9,6 +9,7 @@ from database.db import SessionLocal
 from database.models import Activity, AuditLog, Client, User, Visit
 from modules.workflows import token
 from modules.visit_camera import widget, validate_photo, save_photo
+from modules.roles import FIELD_ROLES
 
 router = APIRouter()
 RADIUS = 200
@@ -17,7 +18,7 @@ RADIUS = 200
 def access(request):
     if not request.session.get('user_id'):
         return HTMLResponse('Please sign in again.', 401)
-    if request.session.get('role') not in {'SALES', 'SUPER_ADMIN', 'MANAGEMENT', 'OFFICE'}:
+    if request.session.get('role') not in {'SUPER_ADMIN', 'MANAGEMENT', 'OFFICE'} | FIELD_ROLES:
         return HTMLResponse('Access Denied', 403)
 
 

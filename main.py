@@ -13,6 +13,7 @@ from database.db import SessionLocal
 from database.models import User, Client
 from modules.security import verify_password
 from modules.users import create_user, get_all_users
+from modules.roles import FIELD_ROLES, role_label
 
 
 def approved_session(request: Request):
@@ -388,7 +389,7 @@ def users_page(request: Request):
         <tr>
             <td>{escape(str(user.full_name))}</td>
             <td>{escape(str(user.email))}</td>
-            <td>{escape(str(user.role))}</td>
+            <td>{escape(role_label(user.role))}</td>
             <td>{status}</td>
             <td>{access_labels[user.id]} · <a href="/command-center/access/{user.id}">Access / Reset Device</a></td>
             <td>{f'<a href="/command-center/passwords/{user.id}">Reset password</a>' if user.id != request.session["user_id"] and user.is_active else "—"}</td>
@@ -544,6 +545,7 @@ def users_page(request: Request):
 
                     <select name="role" required>
                         <option value="SALES">Sales Employee</option>
+                        <option value="TECHNO_SALES">Techno-Sales</option>
                         <option value="OFFICE">Office / Telecaller</option>
                         <option value="MANAGEMENT">Management</option>
                     </select>
@@ -637,7 +639,7 @@ def mobile_home(request: Request):
     if not request.session.get("user_id"):
         return RedirectResponse("/", status_code=303)
 
-    if request.session.get("role") != "SALES":
+    if request.session.get("role") not in FIELD_ROLES:
         return RedirectResponse("/command-center", status_code=303)
 
     name = escape(str(request.session.get("full_name") or ""))
@@ -836,7 +838,7 @@ def clients_page(request: Request, q: str = "", return_to: str = ""):
         clients = query.order_by(Client.id.desc()).all()
         sales_users = (
             db.query(User)
-            .filter(User.role == "SALES", User.is_active == True)
+            .filter(User.role.in_(FIELD_ROLES), User.is_active == True)
             .order_by(User.full_name)
             .all()
         )
@@ -941,7 +943,7 @@ def clients_page(request: Request, q: str = "", return_to: str = ""):
                                 </select>
                             </div>
                             <div>
-                                <label>Assigned Sales Employee</label>
+                    <label>Assigned Sales / Techno-Sales Employee</label>
                                 <select name="assigned_sales_id">{sales_options}</select>
                             </div>
                             <div class="full"><label>Address</label><textarea name="address"></textarea></div>
@@ -963,7 +965,7 @@ def clients_page(request: Request, q: str = "", return_to: str = ""):
                             <thead>
                                 <tr>
                                     <th>ID</th><th>Client / Contact</th><th>Mobile</th><th>Area / City</th>
-                                    <th>Category</th><th>Type</th><th>Assigned Sales</th><th>Status</th>
+                    <th>Category</th><th>Type</th><th>Assigned Sales / Techno-Sales</th><th>Status</th>
                                 </tr>
                             </thead>
                             <tbody>{rows}</tbody>
@@ -1055,10 +1057,10 @@ def activity_otp_required():
     return os.getenv("ESONE_REQUIRE_ACTIVITY_OTP", "true").strip().lower() not in {"false", "0", "no", "off"}
 
 def _visit_access(request):
-    return request.session.get("role") in {"SUPER_ADMIN","MANAGEMENT","OFFICE","SALES"}
+    return request.session.get("role") in {"SUPER_ADMIN","MANAGEMENT","OFFICE"} | FIELD_ROLES
 
 def _owns_visit(request, activity):
-    return _visit_access(request) and (request.session.get("role") != "SALES" or activity.assigned_user_id == request.session.get("user_id"))
+    return _visit_access(request) and (request.session.get("role") not in FIELD_ROLES or activity.assigned_user_id == request.session.get("user_id"))
 
 
 @app.get("/visits", response_class=HTMLResponse)
@@ -1068,7 +1070,7 @@ def visits_page(request: Request):
     db=SessionLocal()
     try:
         q=db.query(Activity,Visit,Client).join(Visit,Visit.activity_id==Activity.id).join(Client,Client.id==Activity.client_id)
-        if request.session.get("role")=="SALES": q=q.filter(Activity.assigned_user_id==request.session.get("user_id"))
+        if request.session.get("role") in FIELD_ROLES: q=q.filter(Activity.assigned_user_id==request.session.get("user_id"))
         items=q.order_by(Activity.id.desc()).limit(100).all()
         rows="".join([f'<tr><td>{a.id}</td><td>{escape(str(c.business_name))}</td><td>{escape(str(v.visit_type))}</td><td>{escape(str(a.status))}</td><td>{"VERIFIED" if v.check_in_at else "PENDING"}</td><td><a href="/visits/{a.id}">OPEN</a></td></tr>' for a,v,c in items])
         from modules.field_intake import intake

@@ -1,5 +1,7 @@
 # Team & Access: user/device policy
 
+The technical team role is **Techno-Sales** (`TECHNO_SALES`). Super Admin can select it when creating an employee. It shares the Sales field boundary: GPS attendance, own visits and camera evidence, business registration, own orders, payment receipts/return requests, demo requests and execution of assigned approved demos. Demo requests still require Command Center approval. Office/Management billing, inventory, receipt verification, demo approval, team administration and other employees' records retain their existing access rules. Mobile/Web/Both access and device approval apply as for other field employees. Adding the role does not create users or change existing accounts/data.
+
 Super Admin can select Mobile Only, Computer/Web Only or Both when creating a user. The web creation form requires an explicit choice. Existing users without a policy retain Both until an administrator selects a type. Super Admin always retains Both, bypasses browser-permission setup, and retains the multiple-approved-browser exception.
 
 Policy checks run both before successful login/device enrollment and on authenticated requests. Mismatched device classes see a dedicated access explanation; sign-out remains available. Classification uses browser client hints and User-Agent, which can be spoofed. This is not hardware attestation and does not replace the approved-device cookie.
