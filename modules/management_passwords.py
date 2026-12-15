@@ -9,6 +9,7 @@ from database.db import SessionLocal
 from database.models import User,AuditLog,PasswordReset
 from modules.security import hash_password,verify_password
 from modules.workflows import hidden,now,page
+from modules.roles import role_label
 
 router=APIRouter()
 ADMIN_ROLES={'SUPER_ADMIN','MANAGEMENT'}
@@ -30,7 +31,7 @@ def directory(request:Request):
         actor=db.get(User,request.session['user_id'])
         if not actor or not actor.is_active or actor.role not in ADMIN_ROLES:return HTMLResponse('Access denied',403)
         users=db.query(User).order_by(User.full_name).all()
-        rows=''.join(f'<tr><td>{escape(user.full_name)}</td><td>{escape(user.email)}</td><td>{escape(user.role)}</td><td><a href="/command-center/passwords/{user.id}">Reset password</a></td></tr>' for user in users if eligible(actor,user))
+        rows=''.join(f'<tr><td>{escape(user.full_name)}</td><td>{escape(user.email)}</td><td>{escape(role_label(user.role))}</td><td><a href="/command-center/passwords/{user.id}">Reset password</a></td></tr>' for user in users if eligible(actor,user))
     return HTMLResponse(page('Staff password reset','<p>Reset an approved employee\'s password when they cannot sign in. Current sessions and outstanding email-reset links will be invalidated. Employees can change the new password from their account after login.</p><p><a href="/account/password">Change your own password</a></p><div class="table"><table><tr><th>Name</th><th>Registered email</th><th>Role</th><th>Action</th></tr>'+rows+'</table></div>'),headers={'Cache-Control':'no-store'})
 
 @router.get('/command-center/passwords/{user_id}',response_class=HTMLResponse)
@@ -42,7 +43,7 @@ def reset_form(user_id:int,request:Request,done:int=0):
         if not actor or not actor.is_active or actor.role not in ADMIN_ROLES:return HTMLResponse('Access denied',403)
         if not target:return HTMLResponse('User not found',404)
         if not eligible(actor,target):return HTMLResponse('Use your own Change Password page, or contact Super Admin for this account.',403)
-        identity=f'<h2>{escape(target.full_name)}</h2><p>{escape(target.email)} · {escape(target.role)}</p>'
+        identity=f'<h2>{escape(target.full_name)}</h2><p>{escape(target.email)} · {escape(role_label(target.role))}</p>'
     if done and request.session.pop('management_password_reset_done',None)==user_id:
         return HTMLResponse(page('Password reset completed',identity+'<p>The password was reset and previous sessions were invalidated. Share the password you entered directly with the employee. The password is not displayed or saved in the audit record.</p><a href="/command-center/passwords">Return to staff list</a>'),headers={'Cache-Control':'no-store'})
     content=f'''{identity}<form method="post">{hidden(request)}<label>Your administrator password<input name="admin_password" type="password" autocomplete="current-password" required></label><label>New employee password<input name="new_password" type="password" autocomplete="new-password" minlength="8" required></label><label>Confirm employee password<input name="confirm_password" type="password" autocomplete="new-password" minlength="8" required></label><label>Reason<select name="reason"><option value="FORGOT_PASSWORD">Forgot password</option><option value="FIRST_LOGIN_HELP">First login help</option><option value="SECURITY_RESET">Security reset</option></select></label><label><input name="confirmed" value="yes" type="checkbox" required>I verified this employee's identity and intend to reset their password.</label><button>Reset employee password</button></form>'''

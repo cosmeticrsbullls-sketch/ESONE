@@ -22,6 +22,7 @@ from modules.operations import business_today, xlsx
 from modules.team import staff_access
 from modules.workflows import hidden, page, now, salon_field, clients_select
 from modules.duty import require_duty
+from modules.roles import FIELD_ROLES
 
 router = APIRouter()
 NAV = '<p class="finance-nav"><a href="/billing">New bill</a> · <a href="/billing/invoices">Issued invoices</a> · <a href="/ledger">Business ledger</a> · <a href="/collections/receipts">Collections</a> · <a href="/inventory">Inventory</a> · <a href="/returns">Returns</a> · <a href="/company-policy">Company Policy</a></p>'
@@ -31,7 +32,7 @@ def guard(request, *, office=False, csrf=None):
     denied = staff_access(request, csrf)
     if denied is not None:
         return denied
-    if request.session.get('role') not in (OFFICE if office else OFFICE | {'SALES'}):
+    if request.session.get('role') not in (OFFICE if office else OFFICE | FIELD_ROLES):
         return HTMLResponse('Access Denied', 403)
 
 
@@ -57,7 +58,7 @@ def table(headings, rows):
 def invoice_allowed(db, request, invoice):
     if request.session.get('role') in OFFICE:
         return True
-    if request.session.get('role') != 'SALES':
+    if request.session.get('role') not in FIELD_ROLES:
         return False
     client = db.get(Client, invoice.client_id)
     if client.assigned_sales_id == request.session['user_id'] or client.created_by == request.session['user_id']:

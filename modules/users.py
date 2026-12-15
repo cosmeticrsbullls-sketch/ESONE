@@ -1,14 +1,7 @@
 from database.db import SessionLocal
 from database.models import User,UserAccessPolicy
 from modules.security import hash_password
-
-
-VALID_ROLES = {
-    "SUPER_ADMIN",
-    "MANAGEMENT",
-    "OFFICE",
-    "SALES"
-}
+from modules.roles import VALID_ROLES
 
 
 def create_user(full_name, email, password, role, access_type="BOTH"):

@@ -8,6 +8,7 @@ from database.db import SessionLocal
 from database.models import User,Client,Activity,SalesOrder,OrderLine,CommunicationLog,AuditLog
 from modules.catalog import CATALOG,price_lines
 from modules.team import staff_access,MANAGEMENT
+from modules.roles import FIELD_ROLES
 from modules.workflows import page,hidden,now,audit,clients_select,salon_field
 from modules.pdf_reports import pdf_response,share_button,SHARE_SCRIPT
 router=APIRouter()
@@ -15,7 +16,7 @@ router=APIRouter()
 def order_access(request):
     denied=staff_access(request)
     if denied is not None:return denied
-    if request.session.get('role') not in MANAGEMENT|{'SALES'}:return HTMLResponse('Access Denied',403)
+    if request.session.get('role') not in MANAGEMENT|FIELD_ROLES:return HTMLResponse('Access Denied',403)
 
 def permitted(request,a):return request.session.get('role') in MANAGEMENT or a.created_by==request.session['user_id']
 

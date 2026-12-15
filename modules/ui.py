@@ -3,6 +3,7 @@ from html import escape
 from hashlib import sha256
 from pathlib import Path
 from modules.button_icons import CSS as ACTION_ICON_CSS, decorate_controls, svg as action_svg
+from modules.roles import FIELD_ROLES, role_label
 
 LOGO_PATH = Path(__file__).resolve().parent.parent / "assets" / "earthshine-logo.png"
 
@@ -74,13 +75,13 @@ def navigation(path, name, role):
     management=role in {'SUPER_ADMIN','MANAGEMENT','OFFICE'}
     links=[('/workspace','Home','dashboard'),('/workspace/sales','Sales','visits'),('/workspace/collection','Collection','collection'),('/workspace/demo','Demo','demos'),('/orders','Book Order','order'),('/attendance','Attendance','attendance'),('/notifications','Notifications','bell')]
     if management:links += [('/command-center','Command Center','reports'),('/billing/invoices','Billing & Ledger','reports'),('/inventory','Inventory','order')]
-    if role in {'SUPER_ADMIN','MANAGEMENT','OFFICE','SALES'}:links += [('/collections/receipts','Payment Receipts','collection'),('/returns','Returns & Credit','order')]
+    if role in {'SUPER_ADMIN','MANAGEMENT','OFFICE'} | FIELD_ROLES:links += [('/collections/receipts','Payment Receipts','collection'),('/returns','Returns & Credit','order')]
     links += [('/company-policy','Company Policy','reports'),('/account/password','Change Password','lock')]
     items=''.join(f'<a href="{url}" class="{"active" if path==url or (url not in {"/workspace","/command-center","/mobile","/calls/new"} and path.startswith(url+"/")) or (url=="/operations" and path.startswith("/ptps/")) else ""}">{icon(key)}{label}</a>' for url,label,key in links)
     current=next((label for url,label,key in sorted(links,key=lambda item:len(item[0]),reverse=True) if path==url or path.startswith(url+'/')),'Workspace')
     dropdown='<label class="mobile-menu">Menu<select aria-label="Main menu" onchange="if(this.value)location.href=this.value">'+''.join(f'<option value="{url}" {"selected" if label==current else ""}>{label}</option>' for url,label,key in links)+'</select></label>'
     initial=escape((name or 'E')[0].upper())
-    return f'''<aside class="esone-sidebar" aria-label="Main navigation"><a class="esone-brand" href="/workspace">ES<span>ONE</span></a><div class="esone-caption">Business workspace</div>{brand_mark()}<div class="nav-label">WORKSPACE</div><nav class="esone-links">{items}</nav>{dropdown}<div class="sidebar-foot">Earthshine business operations<br>One connected workspace.</div></aside><div class="esone-topbar"><div class="breadcrumb">Workspace / <strong>{current}</strong></div><div class="account">{notification_bell()}<span class="avatar">{initial}</span><div class="account-name">{escape(name)}<small>{escape(role.replace('_',' ').title())}</small></div><a class="logout" href="/logout">Sign out</a></div></div>'''
+    return f'''<aside class="esone-sidebar" aria-label="Main navigation"><a class="esone-brand" href="/workspace">ES<span>ONE</span></a><div class="esone-caption">Business workspace</div>{brand_mark()}<div class="nav-label">WORKSPACE</div><nav class="esone-links">{items}</nav>{dropdown}<div class="sidebar-foot">Earthshine business operations<br>One connected workspace.</div></aside><div class="esone-topbar"><div class="breadcrumb">Workspace / <strong>{current}</strong></div><div class="account">{notification_bell()}<span class="avatar">{initial}</span><div class="account-name">{escape(name)}<small>{escape(role_label(role))}</small></div><a class="logout" href="/logout">Sign out</a></div></div>'''
 
 def enhance(document, path, name='', role='', signed_in=False):
     if '</head>' not in document or '<body' not in document:return document

@@ -14,6 +14,7 @@ from database.db import SessionLocal
 from database.models import User, Client, Activity, VisitCameraChallenge, VisitPhoto, AuditLog
 from modules.device_access import require_device, check_csrf, digest
 from modules.duty import require_duty
+from modules.roles import FIELD_ROLES
 
 router=APIRouter()
 
@@ -29,7 +30,7 @@ def script():
 
 @router.post('/visit-camera/challenge')
 def challenge(request:Request, csrf:str=Form(''), client_id:int=Form(...), latitude:float=Form(...), longitude:float=Form(...), accuracy:float=Form(...)):
-    if request.session.get('role') not in {'SALES','SUPER_ADMIN','MANAGEMENT','OFFICE'}: raise HTTPException(403,'Access denied')
+    if request.session.get('role') not in {'SUPER_ADMIN','MANAGEMENT','OFFICE'} | FIELD_ROLES: raise HTTPException(403,'Access denied')
     check_csrf(request,csrf)
     if not all(math.isfinite(x) for x in (latitude,longitude,accuracy)) or not(-90<=latitude<=90 and -180<=longitude<=180 and 0<=accuracy<=200):
         raise HTTPException(400,'GPS accuracy must be within 200 metres. Retry outdoors.')
